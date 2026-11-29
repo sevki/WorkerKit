@@ -29,6 +29,21 @@ globalThis.__workerKitEmailMessage = async (from, to, raw) => ({
   from, to, raw: new TextDecoder().decode(raw),
 });
 
+// The runtime's message and send_email binding can be RPC stubs, where
+// every property of a method is itself a remote call: calling a method with
+// method.apply(...) fails there. These stand-ins fail the same way, so only
+// a call made without .apply (through Reflect.apply) reaches them.
+function rpcMethod(method) {
+  for (const name of ["apply", "call", "bind"]) {
+    Object.defineProperty(method, name, {
+      value() {
+        throw new TypeError(\`The RPC receiver does not implement the method "\${name}".\`);
+      },
+    });
+  }
+  return method;
+}
+
 function stubMessage({ from, to, raw }) {
   const calls = [];
   const headers = new Headers();
@@ -42,11 +57,11 @@ function stubMessage({ from, to, raw }) {
     message: {
       from, to, headers, rawSize: bytes.length,
       raw: new Response(bytes).body,
-      setReject(reason) { calls.push({ setReject: reason }); },
-      async forward(recipient, extra) {
+      setReject: rpcMethod((reason) => { calls.push({ setReject: reason }); }),
+      forward: rpcMethod(async (recipient, extra) => {
         calls.push({ forward: recipient, headers: extra ? Object.fromEntries(extra) : null });
-      },
-      async reply(message) { calls.push({ reply: message }); },
+      }),
+      reply: rpcMethod(async (message) => { calls.push({ reply: message }); }),
     },
   };
 }
@@ -55,7 +70,8 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const sent = [];
-    const testEnv = Object.create(env, { EMAIL: { value: { async send(message) { sent.push(message); } } } });
+    const binding = { send: rpcMethod(async (message) => { sent.push(message); }) };
+    const testEnv = Object.create(env, { EMAIL: { value: binding } });
     const worker = new Worker(ctx, testEnv);
 
     if (url.pathname === "/deliver") {

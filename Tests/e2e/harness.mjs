@@ -190,7 +190,7 @@ export default {
 `;
 
 const launchers = {
-  async workerd(directory, port, wasmName, { vars, durableObjects, kvNamespaces, r2Buckets, selfBinding }) {
+  async workerd(directory, port, wasmName, { vars, durableObjects, kvNamespaces, r2Buckets, selfBinding, mainModule }) {
     const bindings = [
       ...(selfBinding ? [`(name = ${JSON.stringify(selfBinding)}, service = "main")`] : []),
       ...Object.entries(vars)
@@ -234,7 +234,8 @@ const config :Workerd.Config = (
 );
 
 const worker :Workerd.Worker = (
-  modules = [
+  modules = [${mainModule ? `
+    (name = ${JSON.stringify(mainModule)}, esModule = embed ${JSON.stringify(mainModule)}),` : ""}
     (name = "worker.mjs", esModule = embed "worker.mjs"),
     (name = "${wasmName}", wasm = embed "${wasmName}"),
   ],
@@ -284,14 +285,19 @@ const r2Worker :Workerd.Worker = (
 /// variables; `durableObjects` maps binding names to Durable Object classes;
 /// `kvNamespaces` maps binding names to KV namespace ids, which start empty;
 /// `r2Buckets` maps binding names to R2 bucket names, which start empty;
-/// `selfBinding` names a service binding to the worker itself.
+/// `selfBinding` names a service binding to the worker itself;
+/// `mainModule` (workerd only) names one of `files` to load as the main
+/// module instead of worker.mjs, such as a test driver that imports it.
 export async function serve(
   runtime, files, wasmName,
-  { vars = {}, durableObjects = {}, kvNamespaces = {}, r2Buckets = {}, selfBinding } = {}
+  { vars = {}, durableObjects = {}, kvNamespaces = {}, r2Buckets = {}, selfBinding, mainModule } = {}
 ) {
   const launch = launchers[runtime];
   if (!launch) {
     throw new Error(`unknown runtime ${runtime}`);
+  }
+  if (mainModule && runtime !== "workerd") {
+    throw new Error(`mainModule is only supported on workerd, not ${runtime}`);
   }
 
   const directory = await mkdtemp(join(tmpdir(), `workerkit-${runtime}-`));
@@ -300,7 +306,7 @@ export async function serve(
   }
 
   const port = await freePort();
-  const [command, args] = await launch(directory, port, wasmName, { vars, durableObjects, kvNamespaces, r2Buckets, selfBinding });
+  const [command, args] = await launch(directory, port, wasmName, { vars, durableObjects, kvNamespaces, r2Buckets, selfBinding, mainModule });
   const child = spawn(command, args, { cwd: directory, stdio: ["ignore", "pipe", "pipe"] });
   const output = [];
   child.stdout.on("data", (chunk) => output.push(chunk.toString()));

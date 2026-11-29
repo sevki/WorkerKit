@@ -170,10 +170,13 @@ async function start() {
   // - each `@DurableObject` class generates a `workers_do:<Class>` export,
   //   which registers its factory in globalThis.__workerKitDurableObjects;
   // - each top-level `@RPC` function generates a `workers_rpc:<name>` export,
-  //   which registers it in globalThis.__workerKitRPC.
+  //   which registers it in globalThis.__workerKitRPC;
+  // - `@Event(.email)` generates `workers_event:email`, which registers
+  //   globalThis.__workerKitEmail.
   instance.exports.workers_js_main?.();
   for (const [name, value] of Object.entries(instance.exports)) {
-    if ((name.startsWith("workers_do:") || name.startsWith("workers_rpc:")) && typeof value === "function") {
+    const isEntryPoint = name.startsWith("workers_do:") || name.startsWith("workers_rpc:") || name.startsWith("workers_event:");
+    if (isEntryPoint && typeof value === "function") {
       value();
     }
   }
@@ -221,6 +224,27 @@ async function __workerKitFetch(request, env, ctx) {
   }
   return flushingConsole(() => handler(request, env, trackingWaitUntil(ctx)));
 }
+
+// The worker's email handler. `worker-build` adds it to the default export
+// when the module has an `@Event(.email)` function.
+async function __workerKitEmail(message, env, ctx) {
+  await ensureStarted();
+  const handler = globalThis.__workerKitEmail;
+  if (typeof handler !== "function") {
+    throw new Error("The Swift worker has no @Event(.email) function");
+  }
+  return flushingConsole(() => handler(message, env, trackingWaitUntil(ctx)));
+}
+
+// Makes the runtime's EmailMessage for Swift's `EmailMessage`.
+// cloudflare:email is imported on first use rather than at the top of this
+// module: plain workerd can't load it, and a worker that never sends mail
+// shouldn't fail to start because of it. A host without it (such as a test
+// harness) may assign its own function here.
+globalThis.__workerKitEmailMessage ??= async (from, to, raw) => {
+  const { EmailMessage } = await import("cloudflare:email");
+  return new EmailMessage(from, to, raw);
+};
 
 // Work passed to ctx.waitUntil outlives the handler and may still write to
 // stdout/stderr, so it counts as a call in flight until it settles.

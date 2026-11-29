@@ -14,6 +14,13 @@ func fetch(req: Request, env: Env, ctx: Context) async throws -> Response {
     case ("GET", "/health"):
         return .ok("ok")
 
+    case ("POST", "/email/send"):
+        // Sends the request body as a raw message through the EMAIL
+        // send_email binding.
+        let message = EmailMessage(from: "swift@example.com", to: "me@example.com", raw: try await req.bytes())
+        try await env.sendEmail("EMAIL").send(message)
+        return .ok("sent")
+
     case ("GET", "/headers"):
         let value = req.headers.get("x-echo") ?? ""
         return Response.ok(value).withHeader("x-echo", value)
@@ -295,6 +302,31 @@ func fetch(req: Request, env: Env, ctx: Context) async throws -> Response {
     default:
         return .error("Not Found", 404)
     }
+}
+
+/// Mail from Email Routing: rejects `blocked@`, answers `echo@` with a
+/// reply, and forwards everything else with a header naming its size.
+@Event(.email)
+func email(message: ForwardableEmailMessage, env: Env, ctx: Context) async throws {
+    let raw = try await message.raw()
+    if message.to.hasPrefix("blocked@") {
+        message.setReject("550 5.7.1 \(message.to) does not accept mail")
+        return
+    }
+    if message.to.hasPrefix("echo@") {
+        let reply = [
+            "From: \(message.to)",
+            "To: \(message.from)",
+            "Subject: Re: \(message.headers.get("subject") ?? "")",
+            "In-Reply-To: \(message.headers.get("message-id") ?? "")",
+            "",
+            "Received \(raw.count) bytes.",
+            "",
+        ].joined(separator: "\r\n")
+        try await message.reply(EmailMessage(from: message.to, to: message.from, raw: reply))
+        return
+    }
+    try await message.forward("inbox@example.com", headers: [("X-Swift-Raw-Size", String(raw.count))])
 }
 
 /// Callable by other workers through a service binding, as a method of this

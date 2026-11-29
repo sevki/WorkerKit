@@ -2,6 +2,9 @@
 public enum WorkerEvent {
     /// HTTP requests, delivered to the Worker `fetch` handler.
     case fetch
+    /// Inbound mail from Cloudflare Email Routing, delivered to the Worker
+    /// `email` handler.
+    case email
 }
 
 /// Marks a top-level function as the worker's handler for `event`, like
@@ -16,7 +19,19 @@ public enum WorkerEvent {
 /// becomes a 500 response. The macro generates the `workers_js_main` export
 /// that the JavaScript shim calls once per isolate, so a worker has exactly one
 /// `@Event(.fetch)` function.
-@attached(peer, names: named(__workerKit_main))
+///
+/// `@Event(.email)` marks the handler for mail that Email Routing sends to
+/// the worker; it receives a ``ForwardableEmailMessage`` and returns nothing:
+///
+///     @Event(.email)
+///     func email(message: ForwardableEmailMessage, env: Env, ctx: Context) async throws {
+///         try await message.forward("inbox@example.com")
+///     }
+///
+/// An error thrown from an email handler is logged and rethrown, so the
+/// runtime reports the delivery as failed. A worker has at most one
+/// `@Event(.email)` function; see <doc:EmailWorkers>.
+@attached(peer, names: named(__workerKit_main), named(__workerKit_email))
 public macro Event(_ event: WorkerEvent) = #externalMacro(module: "WorkerKitMacros", type: "EventMacro")
 
 /// Makes a top-level class a Durable Object, like workers-rs'

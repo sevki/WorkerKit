@@ -36,7 +36,7 @@ func fetch(req: Request, env: Env, ctx: Context) async throws -> Response {
 - A status outside 200–599 or a header that the Fetch `Headers` class would reject becomes a `500` rather than a JavaScript exception, and 204, 205 and 304 are sent without a body.
 - An error thrown by the handler is logged with `console.error` and becomes `500 Internal Server Error`.
 
-`Env` reads plain-text bindings (`env.variable("NAME")`, `env.secret("NAME")`), KV namespaces (`env.kv("NAME")`), R2 buckets (`env.r2("NAME")`), Durable Object namespaces (`env.durableObject("NAME")`) and service bindings (`env.service("NAME")`), and `Context` exposes `waitUntil` and `passThroughOnException`. Other typed bindings such as D1 are not wrapped yet.
+`Env` reads plain-text bindings (`env.variable("NAME")`, `env.secret("NAME")`), KV namespaces (`env.kv("NAME")`), R2 buckets (`env.r2("NAME")`), Durable Object namespaces (`env.durableObject("NAME")`), service bindings (`env.service("NAME")`) and `send_email` bindings (`env.sendEmail("NAME")`), and `Context` exposes `waitUntil` and `passThroughOnException`. Other typed bindings such as D1 are not wrapped yet.
 
 ## KV
 
@@ -63,6 +63,27 @@ try await bucket.delete("greeting.txt")
 ```
 
 `R2Bucket` is workers-rs' `Bucket`. `get`/`put` also take conditional (`onlyIf:`) and ranged-read (`range:`) options, and `put(_:_:)` reads/writes bytes with a `[UInt8]`; multipart uploads aren't wrapped yet. Bind a bucket with `"r2_buckets": [{ "binding": "ASSETS", "bucket_name": "…" }]`.
+
+## Email
+
+```swift
+@Event(.email)
+func email(message: ForwardableEmailMessage, env: Env, ctx: Context) async throws {
+    if message.to.hasPrefix("noreply@") {
+        message.setReject("550 5.1.1 Mailbox unavailable")
+        return
+    }
+    let raw = try await message.raw()                  // [UInt8], the whole RFC 5322 message
+    try await message.forward("me@example.com", headers: [("X-Size", String(raw.count))])
+}
+
+// Sending, with "send_email": [{ "name": "EMAIL" }]:
+try await env.sendEmail("EMAIL").send(EmailMessage(from: "app@example.com", to: "me@example.com", raw: mime))
+```
+
+- `@Event(.email)` handles the mail Cloudflare Email Routing sends to the worker. `worker-build` adds `email` to the default export when the module has one, next to `fetch`.
+- `ForwardableEmailMessage` wraps the runtime's message: `from`/`to` (the envelope), `headers`, `rawSize`, `raw()`, `setReject(_:)`, `forward(_:headers:)` and `reply(_:)`. A thrown error is logged and rethrown, so the runtime reports the delivery as failed.
+- `EmailMessage` is an envelope and a raw message; the shim turns it into `cloudflare:email`'s `EmailMessage`, importing that module only when one is made, so workers that never send mail still start on plain workerd.
 
 ## Durable Objects and RPC
 

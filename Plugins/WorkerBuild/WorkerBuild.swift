@@ -104,10 +104,15 @@ struct WorkerBuild: CommandPlugin {
         let exports = try wasmExportNames(Array(Data(contentsOf: wasm)))
         let durableObjects = try durableObjectExports(exports)
         let rpcFunctions = try rpcExports(exports)
-        try (bundle(runtime: runtime, shim: shim) + entryPoints(rpcFunctions: rpcFunctions, durableObjects: durableObjects))
+        let handlesEmail = exports.contains("workers_event:email")
+        try (bundle(runtime: runtime, shim: shim)
+            + entryPoints(rpcFunctions: rpcFunctions, durableObjects: durableObjects, handlesEmail: handlesEmail))
             .write(to: outputDirectory.appending(path: "worker.mjs"), atomically: true, encoding: .utf8)
         if !rpcFunctions.isEmpty {
             print("worker-build: WorkerEntrypoint RPC: \(rpcFunctions.joined(separator: ", "))")
+        }
+        if handlesEmail {
+            print("worker-build: email handler")
         }
         for (name, methods) in durableObjects {
             print("worker-build: Durable Object \(name)\(methods.isEmpty ? "" : " (RPC: \(methods.joined(separator: ", ")))")")
@@ -237,7 +242,9 @@ struct WorkerBuild: CommandPlugin {
     /// finds RPC methods on class prototypes, so a worker with top-level
     /// `@RPC` functions gets a `WorkerEntrypoint` class, each Durable Object
     /// a `DurableObject` class; every method forwards to Swift.
-    private func entryPoints(rpcFunctions: [String], durableObjects: [(name: String, methods: [String])]) -> String {
+    private func entryPoints(
+        rpcFunctions: [String], durableObjects: [(name: String, methods: [String])], handlesEmail: Bool
+    ) -> String {
         var imports: [String] = []
         if !rpcFunctions.isEmpty {
             imports.append("WorkerEntrypoint as __WorkerKitWorkerEntrypoint")
@@ -252,7 +259,9 @@ struct WorkerBuild: CommandPlugin {
         }
 
         if rpcFunctions.isEmpty {
-            source += "\nexport default { fetch: __workerKitFetch };\n"
+            source += handlesEmail
+                ? "\nexport default { fetch: __workerKitFetch, email: __workerKitEmail };\n"
+                : "\nexport default { fetch: __workerKitFetch };\n"
         } else {
             source += """
 
@@ -262,6 +271,15 @@ struct WorkerBuild: CommandPlugin {
                   }
 
                 """
+            if handlesEmail {
+                source += """
+
+                      async email(message) {
+                        return __workerKitEmail(message, this.env, this.ctx);
+                      }
+
+                    """
+            }
             for name in rpcFunctions {
                 source += """
 

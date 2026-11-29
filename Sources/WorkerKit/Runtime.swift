@@ -36,6 +36,39 @@ public enum WorkersRuntime {
         JSObject.global.__workerKitFetch = .object(fetch)
     }
 
+    /// Installs the Swift concurrency executor on the JavaScript event loop
+    /// and registers `handler` as `globalThis.__workerKitEmail`, which the
+    /// shim calls with the runtime's `message`, `env`, and `ctx` for each
+    /// email Email Routing delivers.
+    ///
+    /// A thrown error is logged and rethrown to the runtime, which reports
+    /// the delivery as failed.
+    public static func registerEmail(
+        _ handler: @escaping @Sendable (ForwardableEmailMessage, Env, Context) async throws -> Void
+    ) {
+        JavaScriptEventLoop.installGlobalExecutor()
+
+        let email = JSClosure { arguments in
+            guard let messageObject = arguments.first?.object else {
+                return JSPromise.reject("email was called without a message").jsValue
+            }
+            let message = ForwardableEmailMessage(messageObject)
+            let env = Env(arguments.count > 1 ? arguments[1].object ?? JSObject() : JSObject())
+            let context = Context(arguments.count > 2 ? arguments[2].object : nil)
+
+            return JSPromise.async { () async throws(JSException) -> JSValue in
+                do {
+                    try await handler(message, env, context)
+                    return .undefined
+                } catch {
+                    _ = JSObject.global.console.object!.error!("Swift email handler threw:", "\(error)")
+                    throw (error as? JSException) ?? JSException(message: "\(error)")
+                }
+            }.jsValue
+        }
+        JSObject.global.__workerKitEmail = .object(email)
+    }
+
     /// An `@RPC` method: calls it on an instance with the JavaScript
     /// arguments and returns its result as a JavaScript value.
     public typealias RPCMethod<Object> = (Object, [JSValue]) async throws -> JSValue

@@ -88,6 +88,73 @@ final class EventMacroTests: XCTestCase {
         )
     }
 
+    func testEmailRegistersHandler() {
+        assertMacroExpansion(
+            """
+            @Event(.email)
+            func email(message: ForwardableEmailMessage, env: Env, ctx: Context) async throws {
+                message.setReject("no")
+            }
+            """,
+            expandedSource: """
+            func email(message: ForwardableEmailMessage, env: Env, ctx: Context) async throws {
+                message.setReject("no")
+            }
+
+            #if arch(wasm32)
+            @_expose(wasm, "workers_event:email")
+            #endif
+            @_cdecl("__workerKit_event_email")
+            public func __workerKit_email() {
+                WorkersRuntime.registerEmail { message, env, context in
+                    try await email(message: message, env: env, ctx: context)
+                }
+            }
+            """,
+            macros: macros
+        )
+    }
+
+    func testEmailRejectsAReturnType() {
+        assertMacroExpansion(
+            """
+            @Event(.email)
+            func email(message: ForwardableEmailMessage, env: Env, ctx: Context) -> Response {
+                .ok("hi")
+            }
+            """,
+            expandedSource: """
+            func email(message: ForwardableEmailMessage, env: Env, ctx: Context) -> Response {
+                .ok("hi")
+            }
+            """,
+            diagnostics: [
+                DiagnosticSpec(
+                    message: "@Event(.email) requires a function of type (ForwardableEmailMessage, Env, Context) async throws",
+                    line: 1,
+                    column: 1
+                ),
+            ],
+            macros: macros
+        )
+    }
+
+    func testRejectsUnknownEvents() {
+        assertMacroExpansion(
+            """
+            @Event(.scheduled)
+            func scheduled(controller: JSValue, env: Env, ctx: Context) {}
+            """,
+            expandedSource: """
+            func scheduled(controller: JSValue, env: Env, ctx: Context) {}
+            """,
+            diagnostics: [
+                DiagnosticSpec(message: "@Event supports only .fetch and .email", line: 1, column: 1),
+            ],
+            macros: macros
+        )
+    }
+
     func testRejectsMethods() {
         assertMacroExpansion(
             """

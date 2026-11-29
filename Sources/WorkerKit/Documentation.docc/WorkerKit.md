@@ -57,6 +57,7 @@ away from any Web or Workers API the library does not wrap yet.
 - <doc:R2Storage>
 - <doc:DurableObjects>
 - <doc:DistributedActors>
+- <doc:EmailWorkers>
 
 ### Durable Objects and RPC
 
@@ -90,6 +91,12 @@ away from any Web or Workers API the library does not wrap yet.
 - ``R2Conditional``
 - ``R2Range``
 - ``R2ListResult``
+
+### Email
+
+- ``ForwardableEmailMessage``
+- ``EmailMessage``
+- ``SendEmail``
 
 ### The generated runtime entry points
 

@@ -63,7 +63,7 @@ public final class ForwardableEmailMessage: @unchecked Sendable {
     /// Rejects the message with `reason`, which the sending server receives
     /// as a permanent SMTP failure.
     public func setReject(_ reason: String) {
-        _ = jsObject.setReject!(reason)
+        _ = callMethod(jsObject, "setReject", [reason])
     }
 
     /// Forwards the message to `recipient`, which must be a verified
@@ -71,21 +71,34 @@ public final class ForwardableEmailMessage: @unchecked Sendable {
     /// headers are allowed).
     public func forward(_ recipient: String, headers: [(name: String, value: String)] = []) async throws {
         if headers.isEmpty {
-            _ = try await awaitValue(jsObject.forward!(recipient))
+            _ = try await awaitValue(callMethod(jsObject, "forward", [recipient]))
         } else {
             let jsHeaders = JSObject.global.Headers.object!.new()
             for (name, value) in headers {
                 _ = jsHeaders.append!(name, value)
             }
-            _ = try await awaitValue(jsObject.forward!(recipient, jsHeaders))
+            _ = try await awaitValue(callMethod(jsObject, "forward", [recipient, jsHeaders]))
         }
     }
 
     /// Replies to the sender with `message`, whose `In-Reply-To` header must
     /// name this message's `Message-ID`.
     public func reply(_ message: EmailMessage) async throws {
-        _ = try await awaitValue(jsObject.reply!(try await message.makeJSObject()))
+        _ = try await awaitValue(callMethod(jsObject, "reply", [try await message.makeJSObject()]))
     }
+}
+
+/// Calls `object[method](...arguments)` through `Reflect.apply`, as
+/// `RPCStub` does. JavaScriptKit calls a function with
+/// `function.apply(this, arguments)`, but the runtime's email objects and
+/// `send_email` bindings may be RPC stubs, on which every property of a
+/// method (`apply` included) is itself a remote call.
+private func callMethod(_ object: JSObject, _ method: String, _ arguments: [any ConvertibleToJSValue]) -> JSValue {
+    let argumentList = JSObject.global.Array.object!.new()
+    for argument in arguments {
+        _ = argumentList.push!(argument)
+    }
+    return JSObject.global.Reflect.object!.apply!(object[method], object, argumentList)
 }
 
 /// An outgoing message for a `send_email` binding (``SendEmail``) or for
@@ -134,7 +147,7 @@ public final class SendEmail: @unchecked Sendable {
 
     /// Sends `message`.
     public func send(_ message: EmailMessage) async throws {
-        _ = try await awaitValue(jsObject.send!(try await message.makeJSObject()))
+        _ = try await awaitValue(callMethod(jsObject, "send", [try await message.makeJSObject()]))
     }
 }
 
